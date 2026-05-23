@@ -15,7 +15,7 @@ type Config struct {
 	JWTSecret   string
 	FrontendURL string
 	Environment string // "development" | "production"
-	// Optional DB pool overrides (use 0 to keep mode defaults)
+	// DB pool defaults (override via env)
 	DBMaxOpenConns    int
 	DBMaxIdleConns    int
 	DBConnMaxLifetime time.Duration
@@ -59,11 +59,11 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
-	maxOpenConns, err := getEnvInt("DB_MAX_OPEN_CONNS", 0)
+	maxOpenConns, err := getEnvInt("DB_MAX_OPEN_CONNS", 100)
 	if err != nil {
 		return nil, err
 	}
-	maxIdleConns, err := getEnvInt("DB_MAX_IDLE_CONNS", 0)
+	maxIdleConns, err := getEnvInt("DB_MAX_IDLE_CONNS", 10)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,6 @@
 # compiled binary
 /app
+/server
 
 # environment
 .env
