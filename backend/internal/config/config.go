@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -13,6 +15,10 @@ type Config struct {
 	JWTSecret   string
 	FrontendURL string
 	Environment string // "development" | "production"
+	// Optional DB pool overrides (use 0 to keep mode defaults)
+	DBMaxOpenConns    int
+	DBMaxIdleConns    int
+	DBConnMaxLifetime time.Duration
 
 	// Google OAuth
 	GoogleClientID     string
@@ -53,13 +59,29 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
+	maxOpenConns, err := getEnvInt("DB_MAX_OPEN_CONNS", 0)
+	if err != nil {
+		return nil, err
+	}
+	maxIdleConns, err := getEnvInt("DB_MAX_IDLE_CONNS", 0)
+	if err != nil {
+		return nil, err
+	}
+	connMaxLifetime, err := getEnvDuration("DB_CONN_MAX_LIFETIME", 0)
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := &Config{
-		Port:        getEnv("PORT", "8080"),
-		DatabaseURL: getEnv("DATABASE_URL", "postgres://nowbind:nowbind_dev@localhost:5432/nowbind?sslmode=disable"),
-		DBMode:      getEnv("DB_MODE", ""),
-		JWTSecret:   getEnv("JWT_SECRET", ""),
-		FrontendURL: getEnv("FRONTEND_URL", "http://localhost:3000"),
-		Environment: getEnv("ENVIRONMENT", "development"),
+		Port:              getEnv("PORT", "8080"),
+		DatabaseURL:       getEnv("DATABASE_URL", "postgres://nowbind:nowbind_dev@localhost:5432/nowbind?sslmode=disable"),
+		DBMode:            getEnv("DB_MODE", ""),
+		JWTSecret:         getEnv("JWT_SECRET", ""),
+		FrontendURL:       getEnv("FRONTEND_URL", "http://localhost:3000"),
+		Environment:       getEnv("ENVIRONMENT", "development"),
+		DBMaxOpenConns:    maxOpenConns,
+		DBMaxIdleConns:    maxIdleConns,
+		DBConnMaxLifetime: connMaxLifetime,
 
 		CookieDomain: getEnv("COOKIE_DOMAIN", ""),
 
@@ -123,4 +145,26 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) (int, error) {
+	if v := os.Getenv(key); v != "" {
+		i, err := strconv.Atoi(v)
+		if err != nil {
+			return 0, fmt.Errorf("%s must be an integer: %w", key, err)
+		}
+		return i, nil
+	}
+	return fallback, nil
+}
+
+func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {
+	if v := os.Getenv(key); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return 0, fmt.Errorf("%s must be a duration (e.g. 30m, 1h): %w", key, err)
+		}
+		return d, nil
+	}
+	return fallback, nil
 }

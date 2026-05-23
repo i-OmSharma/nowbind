@@ -22,7 +22,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *chi.Mux {
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
 	r.Use(middleware.Logging)
-	r.Use(chimw.Recoverer)
+	r.Use(middleware.Recoverer)
 	r.Use(middleware.CORS(cfg.FrontendURL))
 	r.Use(middleware.SecurityHeaders)
 	r.Use(middleware.GlobalRateLimit(200)) // 200 req/min per IP

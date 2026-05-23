@@ -16,33 +16,75 @@ const (
 	DBModeNeon  DBMode = "neon"
 )
 
-func NewPool(ctx context.Context, databaseURL string, mode DBMode) (*pgxpool.Pool, error) {
+type PoolLimits struct {
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+func NewPool(ctx context.Context, databaseURL string, mode DBMode, limits PoolLimits) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing database URL: %w", err)
 	}
 
+	if limits.MaxOpenConns < 0 || limits.MaxIdleConns < 0 {
+		return nil, fmt.Errorf("pool limits must be non-negative")
+	}
+	if limits.ConnMaxLifetime < 0 {
+		return nil, fmt.Errorf("pool max lifetime must be non-negative")
+	}
+
+	var (
+		maxOpenConns      int
+		maxIdleConns      int
+		connMaxLifetime   time.Duration
+		maxConnIdleTime   time.Duration
+		healthCheckPeriod time.Duration
+		connectTimeout    time.Duration
+	)
 	switch mode {
 	case DBModeNeon:
-		config.MaxConns = 10
-		config.MinConns = 0
-		config.MaxConnLifetime = 30 * time.Minute
-		config.MaxConnIdleTime = 5 * time.Minute
-		config.HealthCheckPeriod = 30 * time.Second
-		config.ConnConfig.ConnectTimeout = 10 * time.Second
+		maxOpenConns = 10
+		maxIdleConns = 0
+		connMaxLifetime = 30 * time.Minute
+		maxConnIdleTime = 5 * time.Minute
+		healthCheckPeriod = 30 * time.Second
+		connectTimeout = 10 * time.Second
 
 		config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 			_, err := conn.Exec(ctx, "SET statement_timeout = '30s'")
 			return err
 		}
 	default: // local
-		config.MaxConns = 25
-		config.MinConns = 5
-		config.MaxConnLifetime = 1 * time.Hour
-		config.MaxConnIdleTime = 30 * time.Minute
-		config.HealthCheckPeriod = 1 * time.Minute
-		config.ConnConfig.ConnectTimeout = 5 * time.Second
+		maxOpenConns = 25
+		maxIdleConns = 5
+		connMaxLifetime = 1 * time.Hour
+		maxConnIdleTime = 30 * time.Minute
+		healthCheckPeriod = 1 * time.Minute
+		connectTimeout = 5 * time.Second
 	}
+
+	if limits.MaxOpenConns > 0 {
+		maxOpenConns = limits.MaxOpenConns
+	}
+	if limits.MaxIdleConns > 0 {
+		maxIdleConns = limits.MaxIdleConns
+	}
+	if limits.ConnMaxLifetime > 0 {
+		connMaxLifetime = limits.ConnMaxLifetime
+	}
+	if maxIdleConns > maxOpenConns {
+		return nil, fmt.Errorf("max idle conns (%d) cannot exceed max open conns (%d)", maxIdleConns, maxOpenConns)
+	}
+
+	// MaxOpenConns/MaxIdleConns map to pgxpool MaxConns/MinConns.
+	config.MaxConns = int32(maxOpenConns)
+	config.MinConns = int32(maxIdleConns)
+	config.MaxConnLifetime = connMaxLifetime
+	config.MaxConnIdleTime = maxConnIdleTime
+	config.HealthCheckPeriod = healthCheckPeriod
+	config.ConnConfig.ConnectTimeout = connectTimeout
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
