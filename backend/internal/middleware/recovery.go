@@ -35,5 +35,11 @@ func Recoverer(next http.Handler) http.Handler {
 func writeJSONError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(errorResponse{Success: false, Error: message})
+	// Writing to the response can fail in practice — for example when the client
+	// disconnects mid-request (broken pipe). We can't do much about it at that point,
+	// but we should at least log it so it shows up in the server output rather than
+	// silently disappearing.
+	if err := json.NewEncoder(w).Encode(errorResponse{Success: false, Error: message}); err != nil {
+		log.Printf("failed to write JSON error response: %v", err)
+	}
 }

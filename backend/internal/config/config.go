@@ -15,9 +15,12 @@ type Config struct {
 	JWTSecret   string
 	FrontendURL string
 	Environment string // "development" | "production"
-	// DB pool defaults (override via env)
+	// DB pool tuning — all optional. When not set, the pool picks sensible defaults
+	// based on whether we're running against a local Postgres or Neon cloud.
+	// DBMinConns is a pointer so that setting it to 0 in the env is treated as
+	// "I want zero idle connections" rather than "I didn't set anything".
 	DBMaxOpenConns    int
-	DBMaxIdleConns    int
+	DBMinConns        *int
 	DBConnMaxLifetime time.Duration
 
 	// Google OAuth
@@ -59,11 +62,14 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
-	maxOpenConns, err := getEnvInt("DB_MAX_OPEN_CONNS", 100)
+	// 0 here means "not configured — let the pool decide based on DB mode".
+	maxOpenConns, err := getEnvInt("DB_MAX_OPEN_CONNS", 0)
 	if err != nil {
 		return nil, err
 	}
-	maxIdleConns, err := getEnvInt("DB_MAX_IDLE_CONNS", 10)
+	// Using a pointer so we can tell the difference between "env var not set"
+	// and "env var explicitly set to 0" — both are valid but mean different things.
+	dbMinConns, err := getEnvIntPtr("DB_MIN_CONNS")
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +86,7 @@ func Load() (*Config, error) {
 		FrontendURL:       getEnv("FRONTEND_URL", "http://localhost:3000"),
 		Environment:       getEnv("ENVIRONMENT", "development"),
 		DBMaxOpenConns:    maxOpenConns,
-		DBMaxIdleConns:    maxIdleConns,
+		DBMinConns:        dbMinConns,
 		DBConnMaxLifetime: connMaxLifetime,
 
 		CookieDomain: getEnv("COOKIE_DOMAIN", ""),
@@ -156,6 +162,21 @@ func getEnvInt(key string, fallback int) (int, error) {
 		return i, nil
 	}
 	return fallback, nil
+}
+
+// getEnvIntPtr is like getEnvInt but returns nil when the variable isn't set at all.
+// This lets callers distinguish "user didn't provide a value" from "user set it to 0",
+// which matters when 0 is a perfectly valid configuration choice.
+func getEnvIntPtr(key string) (*int, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return nil, nil
+	}
+	i, err := strconv.Atoi(v)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be an integer: %w", key, err)
+	}
+	return &i, nil
 }
 
 func getEnvDuration(key string, fallback time.Duration) (time.Duration, error) {

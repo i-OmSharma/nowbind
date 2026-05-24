@@ -16,9 +16,13 @@ const (
 	DBModeNeon  DBMode = "neon"
 )
 
+// PoolLimits lets callers tune the connection pool without touching the defaults.
+// Leave MaxOpenConns at 0 and MinConns as nil to let the DB mode pick sensible values.
+// Set MinConns to a pointer (even &0) when you want to explicitly override the floor —
+// a nil here means "I don't care, use whatever the mode prefers".
 type PoolLimits struct {
 	MaxOpenConns    int
-	MaxIdleConns    int
+	MinConns        *int // nil = use DB-mode default; non-nil (including 0) = explicit override
 	ConnMaxLifetime time.Duration
 }
 
@@ -28,7 +32,12 @@ func NewPool(ctx context.Context, databaseURL string, mode DBMode, limits PoolLi
 		return nil, fmt.Errorf("parsing database URL: %w", err)
 	}
 
-	if limits.MaxOpenConns < 0 || limits.MaxIdleConns < 0 {
+	// Sanity-check the caller's inputs before touching any config.
+	// MinConns only needs checking when it was actually provided — nil means "use default".
+	if limits.MaxOpenConns < 0 {
+		return nil, fmt.Errorf("pool limits must be non-negative")
+	}
+	if limits.MinConns != nil && *limits.MinConns < 0 {
 		return nil, fmt.Errorf("pool limits must be non-negative")
 	}
 	if limits.ConnMaxLifetime < 0 {
@@ -37,16 +46,19 @@ func NewPool(ctx context.Context, databaseURL string, mode DBMode, limits PoolLi
 
 	var (
 		maxOpenConns      int
-		maxIdleConns      int
+		minConns          int
 		connMaxLifetime   time.Duration
 		maxConnIdleTime   time.Duration
 		healthCheckPeriod time.Duration
 		connectTimeout    time.Duration
 	)
+	// Each DB mode has its own sensible starting point.
+	// Neon is a serverless cloud DB, so we keep the pool small and connections short-lived.
+	// Local is a regular Postgres instance, so we can afford more open connections and longer lifetimes.
 	switch mode {
 	case DBModeNeon:
 		maxOpenConns = 10
-		maxIdleConns = 0
+		minConns = 0
 		connMaxLifetime = 30 * time.Minute
 		maxConnIdleTime = 5 * time.Minute
 		healthCheckPeriod = 30 * time.Second
@@ -58,29 +70,32 @@ func NewPool(ctx context.Context, databaseURL string, mode DBMode, limits PoolLi
 		}
 	default: // local
 		maxOpenConns = 25
-		maxIdleConns = 5
+		minConns = 5
 		connMaxLifetime = 1 * time.Hour
 		maxConnIdleTime = 30 * time.Minute
 		healthCheckPeriod = 1 * time.Minute
 		connectTimeout = 5 * time.Second
 	}
 
+	// If the caller gave us explicit values, those win over the mode defaults.
+	// For MinConns we check for nil rather than > 0, because zero is a valid and meaningful choice
+	// (e.g. you genuinely want no idle connections kept open).
 	if limits.MaxOpenConns > 0 {
 		maxOpenConns = limits.MaxOpenConns
 	}
-	if limits.MaxIdleConns > 0 {
-		maxIdleConns = limits.MaxIdleConns
+	if limits.MinConns != nil {
+		minConns = *limits.MinConns
 	}
 	if limits.ConnMaxLifetime > 0 {
 		connMaxLifetime = limits.ConnMaxLifetime
 	}
-	if maxIdleConns > maxOpenConns {
-		return nil, fmt.Errorf("max idle conns (%d) cannot exceed max open conns (%d)", maxIdleConns, maxOpenConns)
+	// A pool that keeps more idle connections than it allows open makes no sense.
+	if minConns > maxOpenConns {
+		return nil, fmt.Errorf("min conns (%d) cannot exceed max open conns (%d)", minConns, maxOpenConns)
 	}
 
-	// MaxOpenConns/MaxIdleConns map to pgxpool MaxConns/MinConns.
 	config.MaxConns = int32(maxOpenConns)
-	config.MinConns = int32(maxIdleConns)
+	config.MinConns = int32(minConns)
 	config.MaxConnLifetime = connMaxLifetime
 	config.MaxConnIdleTime = maxConnIdleTime
 	config.HealthCheckPeriod = healthCheckPeriod

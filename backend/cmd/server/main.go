@@ -30,7 +30,7 @@ func main() {
 
 	pool, err := database.NewPool(ctx, cfg.DatabaseURL, database.DBMode(cfg.DBMode), database.PoolLimits{
 		MaxOpenConns:    cfg.DBMaxOpenConns,
-		MaxIdleConns:    cfg.DBMaxIdleConns,
+		MinConns:        cfg.DBMinConns,
 		ConnMaxLifetime: cfg.DBConnMaxLifetime,
 	})
 	if err != nil {
